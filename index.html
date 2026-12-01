@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Old Video Generator</title>
+  <meta name="description" content="Text to flip-book to MP4 with DALL·E Mini, running entirely in your browser. For surreal and horrifying short clips.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='8' fill='%23120f0d'/%3E%3Ccircle cx='32' cy='32' r='18' fill='none' stroke='%23b3261e' stroke-width='5'/%3E%3Ccircle cx='32' cy='32' r='6' fill='%23d8cfbd'/%3E%3C/svg%3E">
+  <!-- GitHub Pages can't send COOP/COEP headers; this service worker adds them so
+       onnxruntime can use multiple CPU threads (SharedArrayBuffer). -->
+  <script src="coi-serviceworker.js"></script>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="grain" aria-hidden="true"></div>
+  <header class="top">
+    <h1><span class="flicker">OLD</span> VIDEO GENERATOR</h1>
+    <p class="tag">text &rarr; flip-book &rarr; .mp4 &middot; DALL&middot;E Mini running on <em>your</em> machine, in this tab</p>
+  </header>
+
+  <main class="layout">
+    <section class="panel controls" aria-label="Generation settings">
+      <div class="model-bar">
+        <div>
+          <div class="label">Model</div>
+          <div id="modelStatus" class="status">not loaded &mdash; ~465&nbsp;MB download the first time, cached after</div>
+          <div class="bar"><div id="dlBar"></div></div>
+        </div>
+        <button id="loadBtn" class="ghost">Load model</button>
+      </div>
+
+      <label class="label" for="prompt">Prompt <span class="hint">one line per scene</span></label>
+      <textarea id="prompt" rows="4" spellcheck="false">an old polaroid of a smiling man with too many teeth in an empty hallway</textarea>
+      <div class="row wrap">
+        <button id="diceBtn" class="ghost" title="Random surreal horror prompt">&#x1F3B2; Nightmare</button>
+        <button id="storyBtn" class="ghost" title="Three escalating scenes with one subject">&#x1F3B2; 3-scene story</button>
+        <label class="check"><input type="checkbox" id="blend" checked> blend scenes</label>
+      </div>
+
+      <div class="grid2">
+        <label title="mutate: random creepy modifiers; escalate: each scene gets worse">Prompt drift
+          <select id="drift">
+            <option value="none">none</option>
+            <option value="mutate">mutate</option>
+            <option value="escalate" selected>escalate</option>
+          </select>
+        </label>
+        <label>Frames <output id="framesOut">48</output>
+          <input type="range" id="frames" min="1" max="500" value="48">
+          <span class="hint" id="estHint">each frame is a full DALL&middot;E Mini image</span>
+        </label>
+        <label>Coherence <output id="stickOut">7</output>
+          <input type="range" id="stick" min="0" max="12" step="0.5" value="7">
+          <span class="hint">0 = new image every frame &middot; 6&ndash;8 = morphing &middot; 10+ = slow boil</span>
+        </label>
+        <label>Playback FPS <output id="fpsOut">8</output>
+          <input type="range" id="fps" min="1" max="30" value="8">
+        </label>
+      </div>
+
+      <details>
+        <summary>Advanced</summary>
+        <div class="grid2">
+          <label>Temperature <output id="tempOut">1.0</output>
+            <input type="range" id="temp" min="0.3" max="2.5" step="0.05" value="1">
+          </label>
+          <label>Top-k <output id="topkOut">256</output>
+            <input type="range" id="topk" min="8" max="2048" step="8" value="256">
+          </label>
+          <label>Guidance <output id="condOut">16</output>
+            <input type="range" id="cond" min="1" max="48" step="1" value="16">
+          </label>
+          <label>Freeze top rows <output id="freezeOut">0</output>
+            <input type="range" id="freeze" min="0" max="15" value="0">
+          </label>
+          <label>Frames in parallel <output id="batchOut">4</output>
+            <input type="range" id="batch" min="1" max="8" value="4">
+          </label>
+          <label>CPU threads <output id="threadsOut">4</output>
+            <input type="range" id="threads" min="1" max="16" value="4">
+          </label>
+          <label>Seed
+            <input type="number" id="seed" min="0" max="4294967295" value="1337">
+          </label>
+          <label>Device
+            <select id="device">
+              <option value="auto">auto (WebGPU for VQGAN if available)</option>
+              <option value="cpu">CPU only</option>
+            </select>
+          </label>
+        </div>
+        <label class="check"><input type="checkbox" id="randSeed" checked> new random seed every run</label>
+        <p class="hint">Device/threads apply when the model loads. More parallel frames = faster per frame, more RAM.</p>
+      </details>
+
+      <div class="row go">
+        <button id="genBtn" class="primary">Generate</button>
+        <button id="stopBtn" class="ghost" disabled>Stop</button>
+      </div>
+      <div class="progress">
+        <div class="bar big"><div id="genBar"></div></div>
+        <div id="genStatus" class="status">idle</div>
+      </div>
+      <div id="developing" class="developing" aria-label="Frames being generated"></div>
+    </section>
+
+    <section class="panel stage" aria-label="Flip-book">
+      <div class="screen">
+        <canvas id="player" width="512" height="512"></canvas>
+        <div id="empty" class="empty">your flip-book appears here</div>
+      </div>
+      <div class="row transport">
+        <button id="playBtn" class="ghost" aria-label="Play or pause">&#10074;&#10074;</button>
+        <input type="range" id="scrub" min="0" max="0" value="0" aria-label="Frame">
+        <span id="frameNo" class="mono">0 / 0</span>
+      </div>
+      <div id="strip" class="strip" aria-label="Generated frames"></div>
+
+      <h2>Treatment</h2>
+      <div class="grid3">
+        <label>Preset
+          <select id="preset"></select>
+        </label>
+        <label>Tone
+          <select id="fx-tone">
+            <option value="color">color</option><option value="mono">mono</option><option value="sepia">sepia</option>
+            <option value="bleach">bleach bypass</option><option value="blood">blood</option>
+          </select>
+        </label>
+        <label>In-betweens <output id="tweensOut">0</output>
+          <input type="range" id="tweens" min="0" max="4" value="0">
+        </label>
+        <label>Tween style
+          <select id="tweenMode">
+            <option value="fade">crossfade (instant)</option>
+            <option value="melt">token melt (runs VQGAN)</option>
+          </select>
+        </label>
+        <label>Output size
+          <select id="outSize"><option value="256">256 px</option><option value="512" selected>512 px</option><option value="768">768 px</option></select>
+        </label>
+        <label class="check"><input type="checkbox" id="audio" checked> drone soundtrack</label>
+      </div>
+      <div class="grid3 fx" id="fxSliders"></div>
+
+      <div class="row wrap export">
+        <button id="exportBtn" class="primary" disabled>Export .mp4</button>
+        <button id="zipBtn" class="ghost" disabled>Frames .zip</button>
+        <span id="exportStatus" class="status"></span>
+      </div>
+      <div id="result" class="result" hidden>
+        <video id="resultVideo" controls loop playsinline></video>
+        <a id="downloadLink" class="primary btnlink" download>Download</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <p>Everything runs locally with <a href="https://onnxruntime.ai/">onnxruntime-web</a>; nothing you type leaves your browser.
+      Weights: <a href="https://huggingface.co/dalle-mini/dalle-mini">DALL&middot;E Mini</a> (Boris Dayma et al.) and its VQGAN,
+      via <a href="https://huggingface.co/kuprel/min-dalle">min-dalle</a> and the int8 files in
+      <a href="https://huggingface.co/fnmee/dalle-mini-js">fnmee/dalle-mini-js</a>. Desktop Chrome/Edge recommended.</p>
+    <p id="envInfo" class="mono dim"></p>
+  </footer>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

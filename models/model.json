@@ -1,0 +1,11 @@
+{
+  "name": "DALL·E Mini (int8)",
+  "repo": "fnmee/dalle-mini-js",
+  "revision": "d346a47b1878e54c675c189a797cb27293e33da1",
+  "files": {
+    "encoder.q8.safetensors": 203594176,
+    "decoder.q8.safetensors": 236645912,
+    "detoker.q8.safetensors": 46961934
+  },
+  "credits": "DALL·E Mini by Boris Dayma et al. (Apache-2.0); VQGAN by Esser, Rombach & Ommer; PyTorch port min-dalle by Brett Kuprel (MIT); int8 safetensors from fnmee/dalle-mini-js (Apache-2.0)."
+}
